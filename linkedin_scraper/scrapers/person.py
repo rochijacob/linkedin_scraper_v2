@@ -196,7 +196,8 @@ class PersonScraper(BaseScraper):
                 const main = document.querySelector('main');
                 if (!main) return null;
                 const headings = [...main.querySelectorAll('h2')];
-                const about = headings.find(h => h.innerText.trim() === 'About');
+                const aboutTitles = ['about', 'acerca de', 'información', 'sobre mí', 'sobre mi', 'info'];
+                const about = headings.find(h => aboutTitles.includes(h.innerText.trim().toLowerCase()));
                 if (about) {
                     let el = about;
                     for (let i = 0; i < 4 && el; i++) {
@@ -205,8 +206,9 @@ class PersonScraper(BaseScraper):
                         el = el.parentElement;
                     }
                 }
-                const box = main.querySelector('[data-testid="expandable-text-box"]');
-                return box ? box.innerText.trim() : null;
+                // No About heading: the profile has no About section. Do not fall back
+                // to the first expandable text box, which is usually a post in "Activity".
+                return null;
             }""")
             return text or None
         except Exception as e:
@@ -245,14 +247,52 @@ class PersonScraper(BaseScraper):
                 return out;
             }""")
 
-            for item in items:
+            def is_date_range(text: str) -> bool:
+                return bool(re.search(r"\d{4}", text)) and bool(re.search(r"\s[-–]\s", text))
+
+            def date_index(texts: list[str]) -> Optional[int]:
+                return next((i for i in range(1, len(texts)) if is_date_range(texts[i])), None)
+
+            current_group_company: Optional[str] = None
+            current_group_href: Optional[str] = None
+
+            for idx, item in enumerate(items):
                 texts = item.get("texts") or []
                 if len(texts) < 2:
                     continue
-                position_title = texts[0]
-                institution_name = texts[1]
-                work_times = texts[2] if len(texts) > 2 else ""
-                location = texts[3] if len(texts) > 3 else None
+                href = item.get("href")
+                if href != current_group_href:
+                    current_group_company = current_group_href = None
+
+                # Grouped roles at one company: a header link [company, "total duration"]
+                # (no dates) followed by role links with the same company href, shaped
+                # [title, (employment type,) dates, (location)].
+                nxt = items[idx + 1] if idx + 1 < len(items) else None
+                nxt_texts = (nxt.get("texts") or []) if nxt else []
+                if (
+                    len(texts) == 2
+                    and date_index(texts) is None
+                    and nxt is not None
+                    and nxt.get("href") == href
+                    and len(nxt_texts) >= 2
+                    and date_index(nxt_texts) is not None
+                ):
+                    current_group_company = texts[0]
+                    current_group_href = href
+                    continue
+
+                d = date_index(texts)
+                if current_group_company is not None and d is not None:
+                    # Role inside a company group
+                    position_title = texts[0]
+                    institution_name = current_group_company
+                    work_times = texts[d]
+                    location = texts[d + 1] if len(texts) > d + 1 else None
+                else:
+                    position_title = texts[0]
+                    institution_name = texts[1]
+                    work_times = texts[2] if len(texts) > 2 else ""
+                    location = texts[3] if len(texts) > 3 else None
 
                 from_date, to_date, duration = self._parse_work_times(work_times)
                 experiences.append(
