@@ -41,6 +41,10 @@ class PersonScraper(BaseScraper):
             AuthenticationError: If not logged in
             ScrapingError: If scraping fails
         """
+        # Subpages are built with urljoin(), which drops the last path segment
+        # unless the base URL ends in "/" (".../in/slug" -> ".../in/details/...").
+        linkedin_url = linkedin_url.rstrip("/") + "/"
+
         await self.callback.on_start("person", linkedin_url)
 
         try:
